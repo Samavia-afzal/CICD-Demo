@@ -1,5 +1,4 @@
-
-name: Deploy Website
+﻿name: Vercel Deploy and JMeter Test
 
 on:
   push:
@@ -9,32 +8,69 @@ on:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
-
-concurrency:
-  group: pages
-  cancel-in-progress: true
 
 jobs:
   deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+    name: Deploy Website to Vercel
     runs-on: ubuntu-latest
 
+    env:
+      VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+      VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+
     steps:
-      - name: Checkout code
+      - name: Checkout Code
         uses: actions/checkout@v4
 
-      - name: Setup GitHub Pages
-        uses: actions/configure-pages@v5
+      - name: Install Vercel CLI
+        run: npm install --global vercel
 
-      - name: Upload website
-        uses: actions/upload-pages-artifact@v3
+      - name: Pull Vercel Settings
+        run: vercel pull --yes --environment=production --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Build Website
+        run: vercel build --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+      - name: Deploy Website
+        run: vercel deploy --prebuilt --prod --token=${{ secrets.VERCEL_TOKEN }}
+
+  jmeter:
+    name: JMeter Load Testing
+    needs: deploy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
         with:
-          path: .
+          distribution: temurin
+          java-version: '17'
 
-      - name: Deploy website
-        id: deployment
-        uses: actions/deploy-pages@v4
+      - name: Install Apache JMeter
+        run: |
+          curl -fsSL https://archive.apache.org/dist/jmeter/binaries/apache-jmeter-5.6.3.tgz -o /tmp/jmeter.tgz
+          tar -xzf /tmp/jmeter.tgz -C /tmp
+          /tmp/apache-jmeter-5.6.3/bin/jmeter --version
+
+      - name: Run JMeter Load Test
+        run: |
+          mkdir -p jmeter-results
+          /tmp/apache-jmeter-5.6.3/bin/jmeter \
+            -n \
+            -t CICD-Website-Test.jmx \
+            -l jmeter-results/results.jtl \
+            -e \
+            -o jmeter-results/html-report
+
+      - name: Upload JMeter HTML Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: JMeter-Load-Test-Report
+          path: jmeter-results/
+          if-no-files-found: ignore
+          retention-days: 14
